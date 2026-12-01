@@ -1,0 +1,6 @@
+{
+  "name": "CardioLens",
+  "description": "Offline 12-lead paper ECG scanner and clinical analysis studio powered by sequential on-device LiteRT AI and deterministic signal processing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

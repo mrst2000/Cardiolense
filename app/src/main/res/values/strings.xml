@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">CardioLens</string>
+    <string name="app_tagline">12-Lead Offline Clinical ECG Studio</string>
+    <string name="scan_paper_ecg">Scan Paper ECG</string>
+    <string name="import_ecg_image">Import ECG Image</string>
+    <string name="try_preview_mode">Try Preview Mode</string>
+    <string name="download_ai_pack">Download from GitHub</string>
+    <string name="import_local_zip">Import ZIP</string>
+    <string name="offline_ai_ready">100% Offline AI Ready (3 Models)</string>
+    <string name="models_not_installed">Download AI Models</string>
+    <string name="memory_safe_badge">Memory Safe • Peak &lt;650 MB</string>
+    <string name="medical_disclaimer">CardioLens is designed for clinical decision support, research, and educational review only. Automated measurements and AI pattern scores do not constitute a standalone medical diagnosis. Always confirm acute ischemic or arrhythmic findings with a qualified physician and original calibrated ECG paper.</string>
+    <string name="export_summary">Share Diagnostic Report</string>
+    <string name="rescan_ecg">Rescan ECG</string>
+    <string name="model_inspector_title">Offline AI Pack &amp; Pipeline</string>
+</resources>
