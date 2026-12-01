@@ -234,7 +234,8 @@ class CardioLensViewModel(application: Application) : AndroidViewModel(applicati
                     sourceBitmap = cropped,
                     config = scanConfig.value,
                     channelMapping = unetChannelMapping.value,
-                    forcePreviewMode = false
+                    forcePreviewMode = false,
+                    autoRotatePortrait = false
                 )
                 _activeReport.value = report
                 _pendingReviewBitmap.value = null

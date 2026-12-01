@@ -49,8 +49,11 @@ object ImageQualityGate {
         return Bitmap.createBitmap(source, l, t, cropW, cropH)
     }
 
-    fun evaluateAndNormalize(source: Bitmap): PreparedImage {
-        val wasPortrait = source.height > source.width
+    fun evaluateAndNormalize(
+        source: Bitmap,
+        autoRotatePortrait: Boolean = true
+    ): PreparedImage {
+        val wasPortrait = autoRotatePortrait && source.height > source.width
         // Default portrait auto-rotation is -90° counter-clockwise so Lead I + 1mV pulse sit top-left
         val landscape = if (wasPortrait) {
             rotateBitmap(source, -90f)
@@ -135,27 +138,47 @@ object ImageQualityGate {
         )
     }
 
+    data class LetterboxFit(
+        val fitW: Int,
+        val fitH: Int,
+        val padX: Int,
+        val padY: Int,
+        val boxSize: Int = 1024
+    )
+
     /**
-     * Computes exact aspect-ratio-preserving target dimensions for Open-ECG-Digitizer U-Net tiling:
-     * targetH <= 1024, targetW = round(targetH * (w / h)) clamped cleanly to [targetH, 2400].
+     * Fits an arbitrary landscape ECG bitmap proportionally inside `1024 x 1024` WITHOUT stretching,
+     * centered for a fast single-pass U-Net inference.
      */
-    fun computeAspectPreservingDimensions(
-        width: Int,
-        height: Int,
-        maxHeight: Int = 1024,
-        maxWidth: Int = 2400
+    fun computeLetterboxFit(
+        origW: Int,
+        origH: Int,
+        boxSize: Int = 1024
+    ): LetterboxFit {
+        val safeW = origW.coerceAtLeast(1)
+        val safeH = origH.coerceAtLeast(1)
+        val scale = min(boxSize.toFloat() / safeW, boxSize.toFloat() / safeH)
+        val fitW = (safeW * scale).roundToInt().coerceIn(1, boxSize)
+        val fitH = (safeH * scale).roundToInt().coerceIn(1, boxSize)
+        val padX = ((boxSize - fitW) / 2).coerceAtLeast(0)
+        val padY = ((boxSize - fitH) / 2).coerceAtLeast(0)
+        return LetterboxFit(fitW = fitW, fitH = fitH, padX = padX, padY = padY, boxSize = boxSize)
+    }
+
+    /**
+     * Computes full-resolution local ink refinement working dimensions (`workW <= 1800`,
+     * preserving exact cropped aspect ratio).
+     */
+    fun computeHighResWorkingDimensions(
+        origW: Int,
+        origH: Int,
+        maxWorkWidth: Int = 1800
     ): Pair<Int, Int> {
-        val safeW = width.coerceAtLeast(1)
-        val safeH = height.coerceAtLeast(1)
-        val targetH = min(maxHeight, safeH).coerceAtLeast(128)
-        val aspect = safeW.toFloat() / safeH.toFloat()
-        val rawW = (targetH * aspect).roundToInt()
-        return if (rawW > maxWidth) {
-            val clampedH = (maxWidth / aspect).roundToInt().coerceIn(128, maxHeight)
-            maxWidth to clampedH
-        } else {
-            rawW.coerceIn(targetH.coerceAtMost(maxWidth), maxWidth) to targetH
-        }
+        val safeW = origW.coerceAtLeast(1)
+        val safeH = origH.coerceAtLeast(1)
+        val workW = min(maxWorkWidth, safeW).coerceAtLeast(160)
+        val workH = (workW * (safeH.toFloat() / safeW.toFloat())).roundToInt().coerceAtLeast(120)
+        return workW to workH
     }
 
     /**

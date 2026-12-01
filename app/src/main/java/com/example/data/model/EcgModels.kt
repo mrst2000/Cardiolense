@@ -90,12 +90,12 @@ enum class PipelineStage(val stepNumber: Int, val title: String, val subtitle: S
     STAGE_1_PREP(
         1,
         "Document Flattening & Quality Gate",
-        "Landscape orientation, sharpness check & dual 1024px high-res tiling"
+        "Orientation verification, Laplacian focus check & glare analysis"
     ),
     STAGE_2_UNET(
         2,
-        "High-Res U-Net Digitization & 1 mV Calibration",
-        "Open-ECG-Digitizer 4-channel mask, grid autocorrelation & 500 Hz extraction"
+        "Letterboxed U-Net + High-Res Ink Extraction",
+        "Single-pass 1024px U-Net, 1800px ink refinement, tilted baselines & 500 Hz tracking"
     ),
     STAGE_3_REAL_DSP(
         3,

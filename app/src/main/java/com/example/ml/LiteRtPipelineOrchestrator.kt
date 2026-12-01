@@ -53,7 +53,8 @@ class LiteRtPipelineOrchestrator(
         sourceBitmap: Bitmap,
         config: EcgScanConfig,
         channelMapping: UnetChannelMapping,
-        forcePreviewMode: Boolean = false
+        forcePreviewMode: Boolean = false,
+        autoRotatePortrait: Boolean = true
     ): EcgDiagnosticReport = withContext(pipelineDispatcher) {
         val pipelineStart = System.currentTimeMillis()
         val useRealModels = !forcePreviewMode && modelPackManager.state.value.isReady
@@ -84,7 +85,10 @@ class LiteRtPipelineOrchestrator(
                 PipelineStage.STAGE_1_PREP,
                 "Normalizing landscape orientation, Laplacian focus check & glare analysis..."
             )
-            val prepared = ImageQualityGate.evaluateAndNormalize(sourceBitmap)
+            val prepared = ImageQualityGate.evaluateAndNormalize(
+                source = sourceBitmap,
+                autoRotatePortrait = autoRotatePortrait
+            )
             val savedImagePath = saveLandscapeSnapshot(prepared.landscapeBitmap)
             if (isPreview) delay(280)
             timings += StageTiming(PipelineStage.STAGE_1_PREP, System.currentTimeMillis() - s1Start, "Pure Kotlin")
@@ -96,8 +100,8 @@ class LiteRtPipelineOrchestrator(
             val s2Start = System.currentTimeMillis()
             emitStage(
                 PipelineStage.STAGE_2_UNET,
-                if (useRealModels) "Running Open-ECG-Digitizer U-Net on dual 1024px tiles..."
-                else "Running ink/grid segmentation & 1D grid autocorrelation..."
+                if (useRealModels) "Running single-pass letterboxed U-Net + high-res ink refinement..."
+                else "Running high-res ink/grid separation & 1D grid autocorrelation..."
             )
             val maps = unetRunner.runSequentialUnet(
                 landscapeBitmap = prepared.landscapeBitmap,
@@ -249,6 +253,7 @@ class LiteRtPipelineOrchestrator(
                 displayObservedMask = displayMask,
                 overlayTraces = extracted.overlayTraces,
                 detectedBaselineYNorm = extracted.detectedBaselineYNorm,
+                detectedBaselineRightYNorm = extracted.detectedBaselineRightYNorm,
                 unetMaskPreview = maps.maskPreview
             )
         } catch (e: Exception) {

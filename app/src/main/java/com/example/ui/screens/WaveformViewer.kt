@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -153,7 +154,7 @@ fun WaveformViewer(
                 }
             }
 
-            // Segmented mode toggle
+            // Segmented mode toggle (custom inner Row with icon = {} prevents M3 checkmark/label overlap)
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = selectedTab == 0,
@@ -163,16 +164,26 @@ fun WaveformViewer(
                         panOffset = Offset.Zero
                     },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    icon = {
+                    icon = {},
+                    modifier = Modifier.testTag("waveform_tab_digital")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.GridOn,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                    },
-                    modifier = Modifier.testTag("waveform_tab_digital")
-                ) {
-                    Text("Digital 12-Lead Grid", maxLines = 1)
+                        Text(
+                            text = "12-Lead Grid",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 SegmentedButton(
                     selected = selectedTab == 1,
@@ -182,16 +193,26 @@ fun WaveformViewer(
                         panOffset = Offset.Zero
                     },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    icon = {
+                    icon = {},
+                    modifier = Modifier.testTag("waveform_tab_overlay")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Layers,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                    },
-                    modifier = Modifier.testTag("waveform_tab_overlay")
-                ) {
-                    Text("Photo Trace Overlay", maxLines = 1)
+                        Text(
+                            text = "Photo Overlay",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -587,23 +608,25 @@ private fun PhotoTraceOverlayCanvas(
                 )
             }
 
-            // Detected baseline row markers
+            // Detected tilted baseline row markers
             if (report.detectedBaselineYNorm.isNotEmpty() && overlayOpacity > 0.05f) {
                 val baseDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                val baseColor = colors.cautionAmber.copy(alpha = (overlayOpacity * 0.55f).coerceIn(0f, 1f))
-                for (yNorm in report.detectedBaselineYNorm) {
-                    val by = offsetY + yNorm * drawH
+                val baseColor = colors.cautionAmber.copy(alpha = (overlayOpacity * 0.58f).coerceIn(0f, 1f))
+                for (r in report.detectedBaselineYNorm.indices) {
+                    val leftY = offsetY + report.detectedBaselineYNorm[r] * drawH
+                    val rightYNorm = report.detectedBaselineRightYNorm.getOrNull(r) ?: report.detectedBaselineYNorm[r]
+                    val rightY = offsetY + rightYNorm * drawH
                     drawLine(
                         color = baseColor,
-                        start = Offset(offsetX, by),
-                        end = Offset(offsetX + drawW, by),
+                        start = Offset(offsetX, leftY),
+                        end = Offset(offsetX + drawW, rightY),
                         strokeWidth = 1.dp.toPx(),
                         pathEffect = baseDash
                     )
                 }
             }
 
-            // Extracted digitized cyan traces + lead name labels
+            // Extracted digitized cyan traces + lead name labels (skipping -1f gap sentinels cleanly)
             if (showExtractedTrace && overlayOpacity > 0.01f) {
                 val traceColor = colors.medicalTeal.copy(alpha = overlayOpacity)
                 val glowColor = colors.medicalTeal.copy(alpha = overlayOpacity * 0.28f)
@@ -621,38 +644,54 @@ private fun PhotoTraceOverlayCanvas(
                 report.overlayTraces.forEach { trace ->
                     if (trace.xNorm.size >= 2) {
                         val path = Path()
+                        var inSegment = false
+                        var firstValidIdx = -1
                         for (k in trace.xNorm.indices) {
-                            val px = offsetX + trace.xNorm[k] * drawW
-                            val py = offsetY + trace.yNorm[k] * drawH
-                            if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                            val yn = trace.yNorm[k]
+                            if (yn in 0f..1f) {
+                                if (firstValidIdx < 0) firstValidIdx = k
+                                val px = offsetX + trace.xNorm[k] * drawW
+                                val py = offsetY + yn * drawH
+                                if (!inSegment) {
+                                    path.moveTo(px, py)
+                                    inSegment = true
+                                } else {
+                                    path.lineTo(px, py)
+                                }
+                            } else {
+                                inSegment = false
+                            }
                         }
-                        drawPath(
-                            path = path,
-                            color = glowColor,
-                            style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                        drawPath(
-                            path = path,
-                            color = traceColor,
-                            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
+                        if (firstValidIdx >= 0) {
+                            drawPath(
+                                path = path,
+                                color = glowColor,
+                                style = Stroke(width = 4.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                            drawPath(
+                                path = path,
+                                color = traceColor,
+                                style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
 
-                        // Draw lead tag pill near start of each lead trace
-                        val lx = offsetX + trace.xNorm[0] * drawW + 2f
-                        val ly = (offsetY + trace.yNorm[0] * drawH - 8.dp.toPx()).coerceAtLeast(offsetY + 12.dp.toPx())
-                        val tag = trace.lead.label
-                        val tw = labelTextPaint.measureText(tag)
-                        val nc = drawContext.canvas.nativeCanvas
-                        nc.drawRoundRect(
-                            lx - 3f,
-                            ly - 9.dp.toPx(),
-                            lx + tw + 4f,
-                            ly + 3.dp.toPx(),
-                            4f,
-                            4f,
-                            labelBgPaint
-                        )
-                        nc.drawText(tag, lx, ly, labelTextPaint)
+                            // Draw lead tag pill near start of each lead trace
+                            val lx = offsetX + trace.xNorm[firstValidIdx] * drawW + 2f
+                            val ly = (offsetY + trace.yNorm[firstValidIdx] * drawH - 8.dp.toPx())
+                                .coerceAtLeast(offsetY + 12.dp.toPx())
+                            val tag = trace.displayTag
+                            val tw = labelTextPaint.measureText(tag)
+                            val nc = drawContext.canvas.nativeCanvas
+                            nc.drawRoundRect(
+                                lx - 3f,
+                                ly - 9.dp.toPx(),
+                                lx + tw + 4f,
+                                ly + 3.dp.toPx(),
+                                4f,
+                                4f,
+                                labelBgPaint
+                            )
+                            nc.drawText(tag, lx, ly, labelTextPaint)
+                        }
                     }
                 }
             }

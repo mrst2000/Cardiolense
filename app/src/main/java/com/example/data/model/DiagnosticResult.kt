@@ -67,7 +67,8 @@ data class CriticalAlertItem(
 data class LeadOverlayTrace(
     val lead: LeadName,
     val xNorm: FloatArray,
-    val yNorm: FloatArray
+    val yNorm: FloatArray,
+    val displayTag: String = lead.label
 )
 
 /**
@@ -103,8 +104,9 @@ data class EcgDiagnosticReport(
     val displayObservedMask: List<BooleanArray>,
     // Normalized overlay traces in photo coordinates for Photo Trace Overlay inspection
     val overlayTraces: List<LeadOverlayTrace>,
-    // Detected horizontal baseline row centers (normalized 0..1 in photo height)
+    // Detected horizontal/tilted baseline row centers (normalized 0..1 at left & right photo edges)
     val detectedBaselineYNorm: FloatArray = FloatArray(0),
+    val detectedBaselineRightYNorm: FloatArray = FloatArray(0),
     // In-memory compact preview of stitched U-Net trace & grid masks (after process_sparse_prob)
     val unetMaskPreview: UnetMaskPreview? = null
 )

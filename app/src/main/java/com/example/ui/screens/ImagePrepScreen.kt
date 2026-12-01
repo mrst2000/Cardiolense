@@ -5,11 +5,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
@@ -167,21 +170,29 @@ fun ImagePrepScreen(
                 }
             }
 
-            // Quick Layout guide selector
+            // Compact 6x2 / 3x4 / Auto layout confirmation chips
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Text(
+                    text = "Paper Grid:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 listOf(PaperLayout.LAYOUT_6X2, PaperLayout.LAYOUT_3X4, PaperLayout.AUTO).forEach { layout ->
                     FilterChip(
                         selected = scanConfig.layout == layout,
                         onClick = { onLayoutChange(layout) },
-                        label = { Text(layout.displayName, maxLines = 1) },
+                        label = { Text(layout.shortLabel, maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = colors.medicalTealContainer,
                             selectedLabelColor = colors.medicalTeal
-                        )
+                        ),
+                        modifier = Modifier.testTag("prep_layout_chip_${layout.shortLabel.lowercase()}")
                     )
                 }
             }
@@ -303,19 +314,44 @@ fun ImagePrepScreen(
                     drawRect(scrim, topLeft = Offset(imgRect.left, t), size = Size((l - imgRect.left).coerceAtLeast(0f), ch))
                     drawRect(scrim, topLeft = Offset(r, t), size = Size((imgRect.right - r).coerceAtLeast(0f), ch))
 
-                    // Subtle 6x2 or 3x4 reference alignment guide grid inside crop box
-                    val rows = if (scanConfig.layout == PaperLayout.LAYOUT_3X4) 4 else 6
-                    val cols = if (scanConfig.layout == PaperLayout.LAYOUT_3X4) 4 else 2
+                    // Explicit dashed baseline guide lines + column split matching 6x2 or 3x4 layout
                     val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                    val guideColor = colors.medicalTeal.copy(alpha = 0.42f)
-
-                    for (row in 1 until rows) {
-                        val gy = t + (row.toFloat() / rows) * ch
-                        drawLine(guideColor, Offset(l, gy), Offset(r, gy), strokeWidth = 1.2f, pathEffect = dash)
+                    val guideColor = colors.medicalTeal.copy(alpha = 0.56f)
+                    val splitColor = colors.cautionAmber.copy(alpha = 0.62f)
+                    val labelPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.argb(210, 0, 229, 195)
+                        textSize = 9.dp.toPx()
+                        isAntiAlias = true
+                        isFakeBoldText = true
                     }
-                    for (col in 1 until cols) {
-                        val gx = l + (col.toFloat() / cols) * cw
-                        drawLine(guideColor, Offset(gx, t), Offset(gx, b), strokeWidth = 1.4f, pathEffect = dash)
+
+                    if (scanConfig.layout == PaperLayout.LAYOUT_3X4) {
+                        // 3 main baseline rows + 1 bottom rhythm strip baseline line
+                        val rhythmSplitY = t + (3f / 4f) * ch
+                        drawLine(splitColor, Offset(l, rhythmSplitY), Offset(r, rhythmSplitY), strokeWidth = 1.6f, pathEffect = dash)
+                        for (row in 0 until 4) {
+                            val by = t + ((row + 0.5f) / 4f) * ch
+                            drawLine(guideColor, Offset(l, by), Offset(r, by), strokeWidth = 1.3f, pathEffect = dash)
+                        }
+                        // 4 columns across top 3 rows (stopping above rhythm strip)
+                        for (col in 1 until 4) {
+                            val gx = l + (col.toFloat() / 4f) * cw
+                            drawLine(splitColor, Offset(gx, t), Offset(gx, rhythmSplitY), strokeWidth = 1.4f, pathEffect = dash)
+                        }
+                        drawContext.canvas.nativeCanvas.drawText("I / II / III", l + 6f, t + 14.dp.toPx(), labelPaint)
+                        drawContext.canvas.nativeCanvas.drawText("Rhythm Strip (II)", l + 6f, rhythmSplitY + 14.dp.toPx(), labelPaint)
+                    } else {
+                        // 6 dashed horizontal baseline guide lines + vertical center split (6x2)
+                        val leftLabels = arrayOf("I", "II", "III", "aVR", "aVL", "aVF")
+                        val rightLabels = arrayOf("V1", "V2", "V3", "V4", "V5", "V6")
+                        val midX = l + cw * 0.5f
+                        drawLine(splitColor, Offset(midX, t), Offset(midX, b), strokeWidth = 1.8f, pathEffect = dash)
+                        for (row in 0 until 6) {
+                            val by = t + ((row + 0.5f) / 6f) * ch
+                            drawLine(guideColor, Offset(l, by), Offset(r, by), strokeWidth = 1.3f, pathEffect = dash)
+                            drawContext.canvas.nativeCanvas.drawText(leftLabels[row], l + 6f, by - 4f, labelPaint)
+                            drawContext.canvas.nativeCanvas.drawText(rightLabels[row], midX + 6f, by - 4f, labelPaint)
+                        }
                     }
 
                     // Crop rectangle outline

@@ -262,29 +262,62 @@ object CalibrationVerifier {
         }
 
         val validYs = colTopY.filter { !it.isNaN() }.sorted()
-        if (validYs.size < 8) return null
+        if (validYs.size < 10) return null
 
         val baselineY = validYs[(validYs.size * 0.78f).toInt().coerceIn(0, validYs.lastIndex)]
         val topY = validYs[(validYs.size * 0.15f).toInt().coerceIn(0, validYs.lastIndex)]
         val stepPx = (baselineY - topY).coerceAtLeast(0f)
         val heightMm = stepPx / pxPerMmY.coerceAtLeast(1f)
+        if (heightMm !in (expectedHeightMm * 0.60f)..(expectedHeightMm * 1.45f)) return null
 
-        val plateauThresholdY = baselineY - stepPx * 0.65f
-        var plateauCols = 0
-        var maxRun = 0
-        for (y in colTopY) {
+        val plateauThresholdY = baselineY - stepPx * 0.72f
+        var bestRunStart = -1
+        var bestRunEnd = -1
+        var runStart = -1
+        for (x in 0 until marginWidth) {
+            val y = colTopY[x]
             if (!y.isNaN() && y <= plateauThresholdY) {
-                plateauCols++
-                if (plateauCols > maxRun) maxRun = plateauCols
+                if (runStart < 0) runStart = x
+                val runLen = x - runStart + 1
+                if (runLen > (bestRunEnd - bestRunStart + 1)) {
+                    bestRunStart = runStart
+                    bestRunEnd = x
+                }
             } else {
-                plateauCols = 0
+                runStart = -1
             }
         }
-        val widthMm = maxRun / pxPerMmX.coerceAtLeast(1f)
+        if (bestRunStart < 0) return null
 
-        val plausible = heightMm in (expectedHeightMm * 0.55f)..(expectedHeightMm * 1.45f) &&
-            widthMm in (expectedWidthMm * 0.45f)..(expectedWidthMm * 1.75f)
-        if (!plausible) return null
+        val runCols = bestRunEnd - bestRunStart + 1
+        val widthMm = runCols / pxPerMmX.coerceAtLeast(1f)
+        if (widthMm !in (expectedWidthMm * 0.55f)..(expectedWidthMm * 1.65f)) return null
+
+        // Verify truly flat top plateau (reject pointed QRS peaks!)
+        var minPlatY = Float.POSITIVE_INFINITY
+        var maxPlatY = Float.NEGATIVE_INFINITY
+        val trim = (runCols / 6).coerceAtLeast(0)
+        for (x in (bestRunStart + trim)..(bestRunEnd - trim)) {
+            val y = colTopY[x]
+            if (!y.isNaN()) {
+                if (y < minPlatY) minPlatY = y
+                if (y > maxPlatY) maxPlatY = y
+            }
+        }
+        val plateauSpreadMm = (maxPlatY - minPlatY) / pxPerMmY.coerceAtLeast(1f)
+        if (!plateauSpreadMm.isFinite() || plateauSpreadMm > 1.8f) return null
+
+        // Verify falling edge back near baseline within ~3 mm after plateau ends
+        val postEnd = min(marginWidth - 1, bestRunEnd + (pxPerMmX * 3.5f).roundToInt().coerceAtLeast(4))
+        var returnedToBaseline = false
+        for (x in (bestRunEnd + 1)..postEnd) {
+            val y = colTopY[x]
+            if (!y.isNaN() && abs(y - baselineY) <= pxPerMmY * 2.5f) {
+                returnedToBaseline = true
+                break
+            }
+        }
+        if (!returnedToBaseline) return null
 
         val hErr = abs(heightMm - expectedHeightMm) / expectedHeightMm.coerceAtLeast(1f)
         val wErr = abs(widthMm - expectedWidthMm) / expectedWidthMm.coerceAtLeast(1f)
