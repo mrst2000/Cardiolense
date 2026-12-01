@@ -10,7 +10,6 @@ import com.example.data.model.StageTiming
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
-import com.google.ai.edge.litert.LiteRtException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -125,8 +124,11 @@ class ModelPackManager(private val context: Context) {
     }
 
     /**
-     * Loads a LiteRT CompiledModel sequentially from `filesDir/models/` or `context.assets`,
-     * attempting `Accelerator.GPU` first and cleanly falling back to `Accelerator.CPU` if `LiteRtException` is thrown.
+     * Loads a LiteRT CompiledModel sequentially from `filesDir/models/` or `context.assets`
+     * using multi-threaded XNNPACK CPU (`Accelerator.CPU`).
+     * All 3 INT8 models contain ops unsupported by the OpenGL GPU delegate (`MIRROR_PAD`,
+     * `GATHER_ND`, `RELU_0_TO_1`) and fail OpenGL compute shader compilation (`GL_INVALID_ENUM`);
+     * running directly on XNNPACK CPU avoids all delegate errors and eliminates GPU fallback overhead.
      */
     data class LoadedCompiledModel(
         val model: CompiledModel,
@@ -138,32 +140,13 @@ class ModelPackManager(private val context: Context) {
         val localFile = File(modelsDir, fileName)
         val useDisk = localFile.exists() && localFile.length() > 0L
 
-        // Try GPU first, then fall back cleanly to CPU on LiteRtException
-        return try {
-            val gpuOptions = CompiledModel.Options(Accelerator.GPU)
-            val model = if (useDisk) {
-                CompiledModel.create(localFile.absolutePath, gpuOptions, env)
-            } else {
-                CompiledModel.create(context.assets, fileName, gpuOptions, env)
-            }
-            LoadedCompiledModel(model, "GPU")
-        } catch (_: LiteRtException) {
-            val cpuOptions = CompiledModel.Options(Accelerator.CPU)
-            val model = if (useDisk) {
-                CompiledModel.create(localFile.absolutePath, cpuOptions, env)
-            } else {
-                CompiledModel.create(context.assets, fileName, cpuOptions, env)
-            }
-            LoadedCompiledModel(model, "CPU")
-        } catch (_: Throwable) {
-            val cpuOptions = CompiledModel.Options(Accelerator.CPU)
-            val model = if (useDisk) {
-                CompiledModel.create(localFile.absolutePath, cpuOptions, env)
-            } else {
-                CompiledModel.create(context.assets, fileName, cpuOptions, env)
-            }
-            LoadedCompiledModel(model, "CPU")
+        val cpuOptions = CompiledModel.Options(Accelerator.CPU)
+        val model = if (useDisk) {
+            CompiledModel.create(localFile.absolutePath, cpuOptions, env)
+        } else {
+            CompiledModel.create(context.assets, fileName, cpuOptions, env)
         }
+        return LoadedCompiledModel(model, "CPU (XNNPACK)")
     }
 
     fun loadTaskLabels(): List<String> {

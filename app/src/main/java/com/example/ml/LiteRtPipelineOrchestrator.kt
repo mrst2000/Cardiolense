@@ -61,7 +61,7 @@ class LiteRtPipelineOrchestrator(
         val isPreview = !useRealModels
         val completed = mutableSetOf<PipelineStage>()
         val timings = mutableListOf<StageTiming>()
-        var primaryAccelerator = if (useRealModels) "GPU" else "Preview DSP (CPU)"
+        var primaryAccelerator = if (useRealModels) "CPU (XNNPACK)" else "Preview DSP (CPU)"
 
         fun emitStage(stage: PipelineStage, detail: String, acc: String = primaryAccelerator) {
             _progress.value = PipelineProgress(

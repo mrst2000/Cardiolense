@@ -153,6 +153,6 @@ data class ModelPackState(
     val totalMb: Float = 0f,
     val statusMessage: String = "Offline AI pack not yet installed",
     val errorMessage: String? = null,
-    val activeAccelerator: String = "GPU (Auto CPU Fallback)",
+    val activeAccelerator: String = "CPU (XNNPACK INT8)",
     val lastTimings: List<StageTiming> = emptyList()
 )
