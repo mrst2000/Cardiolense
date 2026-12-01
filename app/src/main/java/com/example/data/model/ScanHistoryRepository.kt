@@ -32,10 +32,11 @@ class ScanHistoryRepository(private val context: Context) {
         private val KEY_LAYOUT = stringPreferencesKey("paper_layout")
         private val KEY_SPEED = stringPreferencesKey("paper_speed")
         private val KEY_GAIN = stringPreferencesKey("paper_gain")
-        private val KEY_UNET_TRACE_CH = intPreferencesKey("unet_trace_ch")
-        private val KEY_UNET_GRID_CH = intPreferencesKey("unet_grid_ch")
-        private val KEY_UNET_TEXT_CH = intPreferencesKey("unet_text_ch")
-        private val KEY_UNET_BG_CH = intPreferencesKey("unet_bg_ch")
+        private val KEY_UNET_TRACE_CH = intPreferencesKey("unet_trace_ch_v2")
+        private val KEY_UNET_GRID_CH = intPreferencesKey("unet_grid_ch_v2")
+        private val KEY_UNET_TEXT_CH = intPreferencesKey("unet_text_ch_v2")
+        private val KEY_UNET_BG_CH = intPreferencesKey("unet_bg_ch_v2")
+        private val KEY_UNET_AUTO_DETECT = booleanPreferencesKey("unet_auto_detect_v2")
         private const val MAX_HISTORY_ITEMS = 30
     }
 
@@ -65,10 +66,11 @@ class ScanHistoryRepository(private val context: Context) {
 
     val unetChannelMappingFlow: Flow<UnetChannelMapping> = context.cardioDataStore.data.map { prefs ->
         UnetChannelMapping(
-            traceChannel = prefs[KEY_UNET_TRACE_CH] ?: 0,
-            gridChannel = prefs[KEY_UNET_GRID_CH] ?: 1,
-            textChannel = prefs[KEY_UNET_TEXT_CH] ?: 2,
-            backgroundChannel = prefs[KEY_UNET_BG_CH] ?: 3
+            traceChannel = prefs[KEY_UNET_TRACE_CH] ?: 2,
+            gridChannel = prefs[KEY_UNET_GRID_CH] ?: 0,
+            textChannel = prefs[KEY_UNET_TEXT_CH] ?: 1,
+            backgroundChannel = prefs[KEY_UNET_BG_CH] ?: 3,
+            autoDetect = prefs[KEY_UNET_AUTO_DETECT] ?: false
         )
     }
 
@@ -94,6 +96,7 @@ class ScanHistoryRepository(private val context: Context) {
             it[KEY_UNET_GRID_CH] = mapping.gridChannel
             it[KEY_UNET_TEXT_CH] = mapping.textChannel
             it[KEY_UNET_BG_CH] = mapping.backgroundChannel
+            it[KEY_UNET_AUTO_DETECT] = mapping.autoDetect
         }
     }
 

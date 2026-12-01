@@ -324,20 +324,20 @@ fun ModelInspectorSheet(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Verify which output channel corresponds to ECG Signal Trace vs Grid (default: Trace=Ch0, Grid=Ch1).",
+                    text = "Verified Open-ECG-Digitizer softmax order: Ch0=Grid, Ch1=Text, Ch2=Signal/Trace, Ch3=Background.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = channelMapping.traceChannel == 0 && channelMapping.gridChannel == 1,
-                        onClick = { onUpdateChannelMapping(UnetChannelMapping(0, 1, 2, 3)) },
-                        label = { Text("Standard (0:Trace, 1:Grid)") }
+                        selected = !channelMapping.autoDetect && channelMapping.traceChannel == 2 && channelMapping.gridChannel == 0,
+                        onClick = { onUpdateChannelMapping(UnetChannelMapping(traceChannel = 2, gridChannel = 0, textChannel = 1, backgroundChannel = 3, autoDetect = false)) },
+                        label = { Text("Verified (2:Trace, 0:Grid)") }
                     )
                     FilterChip(
-                        selected = channelMapping.traceChannel == 1 && channelMapping.gridChannel == 0,
-                        onClick = { onUpdateChannelMapping(UnetChannelMapping(1, 0, 2, 3)) },
-                        label = { Text("Swapped (1:Trace, 0:Grid)") }
+                        selected = channelMapping.autoDetect,
+                        onClick = { onUpdateChannelMapping(UnetChannelMapping(traceChannel = 2, gridChannel = 0, textChannel = 1, backgroundChannel = 3, autoDetect = true)) },
+                        label = { Text("Auto-Detect") }
                     )
                 }
             }

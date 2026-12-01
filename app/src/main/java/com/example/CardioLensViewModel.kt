@@ -6,11 +6,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.dsp.ImageQualityGate
 import com.example.data.model.EcgDiagnosticReport
 import com.example.data.model.EcgScanConfig
 import com.example.data.model.ModelPackState
@@ -76,6 +79,9 @@ class CardioLensViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _activeReport = MutableStateFlow<EcgDiagnosticReport?>(null)
     val activeReport: StateFlow<EcgDiagnosticReport?> = _activeReport.asStateFlow()
+
+    private val _pendingReviewBitmap = MutableStateFlow<Bitmap?>(null)
+    val pendingReviewBitmap: StateFlow<Bitmap?> = _pendingReviewBitmap.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -160,6 +166,85 @@ class CardioLensViewModel(application: Application) : AndroidViewModel(applicati
 
     fun showMessage(message: String) {
         _snackbarMessage.value = message
+    }
+
+    fun prepareImageForReview(
+        uri: Uri,
+        onReady: () -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                val decoded = decodeSafeBitmap(uri)
+                    ?: throw IllegalStateException("Could not decode the selected ECG image.")
+                // Default portrait auto-rotation is -90° counter-clockwise so Lead I + 1mV pulse sit top-left
+                val initial = withContext(Dispatchers.Default) {
+                    if (decoded.height > decoded.width) {
+                        ImageQualityGate.rotateBitmap(decoded, -90f)
+                    } else {
+                        decoded
+                    }
+                }
+                _pendingReviewBitmap.value = initial
+                onReady()
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "Could not open the selected ECG photo."
+            }
+        }
+    }
+
+    fun rotatePendingReview(degrees: Float) {
+        val current = _pendingReviewBitmap.value ?: return
+        viewModelScope.launch(Dispatchers.Default) {
+            val rotated = ImageQualityGate.rotateBitmap(current, degrees)
+            _pendingReviewBitmap.value = rotated
+        }
+    }
+
+    fun clearPendingReview() {
+        _pendingReviewBitmap.value = null
+    }
+
+    fun analyzeReviewedBitmap(
+        cropLeft: Float,
+        cropTop: Float,
+        cropRight: Float,
+        cropBottom: Float,
+        onNavigateToProcessing: () -> Unit,
+        onNavigateToReport: () -> Unit,
+        onFailureBack: () -> Unit
+    ) {
+        val source = _pendingReviewBitmap.value ?: run {
+            _snackbarMessage.value = "No ECG image ready to analyze."
+            onFailureBack()
+            return
+        }
+        onNavigateToProcessing()
+        viewModelScope.launch {
+            try {
+                val cropped = withContext(Dispatchers.Default) {
+                    ImageQualityGate.cropBitmapNormalized(
+                        source = source,
+                        leftNorm = cropLeft,
+                        topNorm = cropTop,
+                        rightNorm = cropRight,
+                        bottomNorm = cropBottom
+                    )
+                }
+                val report = orchestrator.runFullPipeline(
+                    sourceBitmap = cropped,
+                    config = scanConfig.value,
+                    channelMapping = unetChannelMapping.value,
+                    forcePreviewMode = false
+                )
+                _activeReport.value = report
+                _pendingReviewBitmap.value = null
+                historyRepository.saveReport(report)
+                onNavigateToReport()
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "ECG analysis failed. Please try another image."
+                onFailureBack()
+            }
+        }
     }
 
     fun analyzeImageUri(
@@ -413,8 +498,33 @@ class CardioLensViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /**
+     * EXIF-safe image decoding:
+     * - On Android 9+ (API 28+), uses `ImageDecoder.createSource` with `ALLOCATOR_SOFTWARE`
+     *   scaled to max 2400px so camera EXIF rotation metadata is honored automatically.
+     * - Falls back safely to downsampled `BitmapFactory` on API 24–27.
+     */
     private suspend fun decodeSafeBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
         val resolver = appContext.contentResolver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return@withContext runCatching {
+                val source = ImageDecoder.createSource(resolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = false
+                    val srcW = info.size.width.coerceAtLeast(1)
+                    val srcH = info.size.height.coerceAtLeast(1)
+                    val maxDim = maxOf(srcW, srcH)
+                    if (maxDim > 2400) {
+                        val scale = 2400f / maxDim.toFloat()
+                        val dstW = (srcW * scale).toInt().coerceAtLeast(1)
+                        val dstH = (srcH * scale).toInt().coerceAtLeast(1)
+                        decoder.setTargetSize(dstW, dstH)
+                    }
+                }
+            }.getOrNull()
+        }
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null

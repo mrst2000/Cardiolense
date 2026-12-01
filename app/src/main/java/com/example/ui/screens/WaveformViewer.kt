@@ -1,21 +1,22 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +35,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -63,6 +66,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.model.EcgDiagnosticReport
 import com.example.data.model.LeadName
+import com.example.data.model.UnetMaskPreview
 import com.example.ui.theme.CardioTheme
 import java.io.File
 import kotlin.math.roundToInt
@@ -72,7 +76,8 @@ import kotlin.math.roundToInt
  * - Mode 0 ("Digital 12-Lead Grid"): Clinical millimeter ECG grid showing all 12 leads,
  *   distinguishing Real Recorded Segments (solid luminous cyan) from Imputed Segments (dashed violet).
  * - Mode 1 ("Photo Trace Overlay"): Digitized cyan traces rendered directly over the user's scanned
- *   paper ECG photo with an opacity slider to verify J-point & QRS alignment.
+ *   paper ECG photo with toggleable `Extracted Trace`, `U-Net Ink Mask` (neon green ch2 heatmap),
+ *   `U-Net Grid Mask` (magenta ch0 heatmap), detected row baseline markers, lead labels, and opacity slider.
  */
 @Composable
 fun WaveformViewer(
@@ -82,6 +87,9 @@ fun WaveformViewer(
     val colors = CardioTheme.colors
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Digital 12-Lead Grid, 1 = Photo Overlay
     var overlayOpacity by remember { mutableFloatStateOf(0.85f) }
+    var showExtractedTrace by remember { mutableStateOf(true) }
+    var showUnetInkMask by remember { mutableStateOf(false) }
+    var showUnetGridMask by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
@@ -90,6 +98,14 @@ fun WaveformViewer(
         val file = File(path)
         if (!file.exists()) return@remember null
         runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+    }
+
+    // Build cached RGBA heatmaps from in-memory UnetMaskPreview once for smooth 60fps zoom/pan
+    val inkMaskBitmap = remember(report.unetMaskPreview) {
+        report.unetMaskPreview?.let { buildHeatmapBitmap(it, isGrid = false) }
+    }
+    val gridMaskBitmap = remember(report.unetMaskPreview) {
+        report.unetMaskPreview?.let { buildHeatmapBitmap(it, isGrid = true) }
     }
 
     Card(
@@ -179,6 +195,49 @@ fun WaveformViewer(
                 }
             }
 
+            // Photo Overlay Debug Layer Toggle Chips
+            if (selectedTab == 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = showExtractedTrace,
+                        onClick = { showExtractedTrace = !showExtractedTrace },
+                        label = { Text("Extracted Trace", maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.medicalTealContainer,
+                            selectedLabelColor = colors.medicalTeal
+                        ),
+                        modifier = Modifier.testTag("overlay_chip_extracted_trace")
+                    )
+                    FilterChip(
+                        selected = showUnetInkMask,
+                        onClick = { showUnetInkMask = !showUnetInkMask },
+                        enabled = inkMaskBitmap != null,
+                        label = { Text("U-Net Ink Mask", maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF0A3A22),
+                            selectedLabelColor = Color(0xFF39FF14)
+                        ),
+                        modifier = Modifier.testTag("overlay_chip_unet_ink")
+                    )
+                    FilterChip(
+                        selected = showUnetGridMask,
+                        onClick = { showUnetGridMask = !showUnetGridMask },
+                        enabled = gridMaskBitmap != null,
+                        label = { Text("U-Net Grid Mask", maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF3E1238),
+                            selectedLabelColor = Color(0xFFFF4FD8)
+                        ),
+                        modifier = Modifier.testTag("overlay_chip_unet_grid")
+                    )
+                }
+            }
+
             // Interactive Canvas viewport
             Box(
                 modifier = Modifier
@@ -220,6 +279,9 @@ fun WaveformViewer(
                     PhotoTraceOverlayCanvas(
                         report = report,
                         photoBitmap = sourceImageBitmap,
+                        inkMaskBitmap = if (showUnetInkMask) inkMaskBitmap else null,
+                        gridMaskBitmap = if (showUnetGridMask) gridMaskBitmap else null,
+                        showExtractedTrace = showExtractedTrace,
                         overlayOpacity = overlayOpacity,
                         modifier = Modifier
                             .fillMaxSize()
@@ -250,7 +312,7 @@ fun WaveformViewer(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Trace Opacity",
+                        text = "Overlay Opacity",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -275,6 +337,26 @@ fun WaveformViewer(
             }
         }
     }
+}
+
+private fun buildHeatmapBitmap(preview: UnetMaskPreview, isGrid: Boolean): ImageBitmap? {
+    val w = preview.width
+    val h = preview.height
+    if (w <= 0 || h <= 0) return null
+    val src = if (isGrid) preview.gridAlpha else preview.traceAlpha
+    if (src.size < w * h) return null
+
+    val pixels = IntArray(w * h)
+    // Neon green (#39FF14) for U-Net Ink Mask, Magenta (#FF38D4) for U-Net Grid Mask
+    val rgb = if (isGrid) 0x00FF38D4 else 0x0039FF14
+    for (i in pixels.indices) {
+        val raw = src[i].toInt() and 0xFF
+        val alpha = if (raw < 22) 0 else ((raw * 0.82f).roundToInt()).coerceIn(0, 220)
+        pixels[i] = (alpha shl 24) or rgb
+    }
+    return runCatching {
+        Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }.getOrNull()
 }
 
 @Composable
@@ -336,7 +418,6 @@ private fun Digital12LeadGridCanvas(
             idx++
         }
 
-        // Center divider between Limb (I-aVF) and Precordial (V1-V6) columns
         val pad = 8.dp.toPx()
         val midX = w * 0.5f
         drawLine(
@@ -355,8 +436,6 @@ private fun Digital12LeadGridCanvas(
             isFakeBoldText = true
         }
 
-        // Render all 12 leads: left column = I..aVF, right column = V1..V6 (each displaying full 10s
-        // with Real observed segments in solid cyan and Imputed segments in dashed violet)
         for (row in 0 until 6) {
             val baseY = pad + (row + 0.56f) * rowH
             val mvScale = (rowH * 0.30f)
@@ -408,10 +487,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLeadWaveforms(
     val spanW = (xEnd - xStart).coerceAtLeast(1f)
     val leadLabel = LeadName.fromIndex(leadIdx).label
 
-    // Draw lead label
     drawContext.canvas.nativeCanvas.drawText(leadLabel, xStart + 4f, baseY - mvScale * 0.9f, labelPaint)
 
-    // Group contiguous real vs imputed runs into clean Paths for fast smooth Bezier-like strokes
     var i = 0
     while (i < n - 1) {
         val isReal = mask[i]
@@ -427,7 +504,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLeadWaveforms(
             path.lineTo(x, y)
             j++
         }
-        // Connect cleanly to boundary sample to avoid micro-gap
         if (j < n) {
             val x = xStart + (j.toFloat() / (n - 1)) * spanW
             val y = baseY - samples[j].coerceIn(-2.2f, 2.2f) * mvScale
@@ -451,7 +527,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLeadWaveforms(
 @Composable
 private fun PhotoTraceOverlayCanvas(
     report: EcgDiagnosticReport,
-    photoBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    photoBitmap: ImageBitmap?,
+    inkMaskBitmap: ImageBitmap?,
+    gridMaskBitmap: ImageBitmap?,
+    showExtractedTrace: Boolean,
     overlayOpacity: Float,
     modifier: Modifier = Modifier
 ) {
@@ -461,7 +540,6 @@ private fun PhotoTraceOverlayCanvas(
         val h = size.height
 
         if (photoBitmap != null) {
-            // Fit image while preserving aspect ratio cleanly
             val imgRatio = photoBitmap.width.toFloat() / photoBitmap.height.coerceAtLeast(1)
             val viewRatio = w / h.coerceAtLeast(1f)
             val drawW: Float
@@ -480,16 +558,66 @@ private fun PhotoTraceOverlayCanvas(
                 offsetY = 0f
             }
 
+            val dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt())
+            val dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1))
+
             drawImage(
                 image = photoBitmap,
-                dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
-                dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1))
+                dstOffset = dstOffset,
+                dstSize = dstSize
             )
 
-            // Draw digitized cyan ECG traces directly aligned on top of the paper photo
-            if (overlayOpacity > 0.01f) {
+            // Raw U-Net Grid Mask debug heatmap (ch0 magenta)
+            if (gridMaskBitmap != null && overlayOpacity > 0.01f) {
+                drawImage(
+                    image = gridMaskBitmap,
+                    dstOffset = dstOffset,
+                    dstSize = dstSize,
+                    alpha = (overlayOpacity * 0.85f).coerceIn(0f, 1f)
+                )
+            }
+
+            // Raw U-Net Ink Mask debug heatmap (ch2 neon green)
+            if (inkMaskBitmap != null && overlayOpacity > 0.01f) {
+                drawImage(
+                    image = inkMaskBitmap,
+                    dstOffset = dstOffset,
+                    dstSize = dstSize,
+                    alpha = overlayOpacity.coerceIn(0f, 1f)
+                )
+            }
+
+            // Detected baseline row markers
+            if (report.detectedBaselineYNorm.isNotEmpty() && overlayOpacity > 0.05f) {
+                val baseDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                val baseColor = colors.cautionAmber.copy(alpha = (overlayOpacity * 0.55f).coerceIn(0f, 1f))
+                for (yNorm in report.detectedBaselineYNorm) {
+                    val by = offsetY + yNorm * drawH
+                    drawLine(
+                        color = baseColor,
+                        start = Offset(offsetX, by),
+                        end = Offset(offsetX + drawW, by),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = baseDash
+                    )
+                }
+            }
+
+            // Extracted digitized cyan traces + lead name labels
+            if (showExtractedTrace && overlayOpacity > 0.01f) {
                 val traceColor = colors.medicalTeal.copy(alpha = overlayOpacity)
                 val glowColor = colors.medicalTeal.copy(alpha = overlayOpacity * 0.28f)
+                val labelBgPaint = android.graphics.Paint().apply {
+                    color = android.graphics.Color.argb((overlayOpacity * 195).roundToInt(), 10, 14, 23)
+                    isAntiAlias = true
+                }
+                val labelTextPaint = android.graphics.Paint().apply {
+                    color = android.graphics.Color.argb((overlayOpacity * 255).roundToInt(), 0, 229, 195)
+                    textSize = 9.dp.toPx()
+                    isAntiAlias = true
+                    isFakeBoldText = true
+                }
+
                 report.overlayTraces.forEach { trace ->
                     if (trace.xNorm.size >= 2) {
                         val path = Path()
@@ -501,18 +629,34 @@ private fun PhotoTraceOverlayCanvas(
                         drawPath(
                             path = path,
                             color = glowColor,
-                            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                         drawPath(
                             path = path,
                             color = traceColor,
-                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
+
+                        // Draw lead tag pill near start of each lead trace
+                        val lx = offsetX + trace.xNorm[0] * drawW + 2f
+                        val ly = (offsetY + trace.yNorm[0] * drawH - 8.dp.toPx()).coerceAtLeast(offsetY + 12.dp.toPx())
+                        val tag = trace.lead.label
+                        val tw = labelTextPaint.measureText(tag)
+                        val nc = drawContext.canvas.nativeCanvas
+                        nc.drawRoundRect(
+                            lx - 3f,
+                            ly - 9.dp.toPx(),
+                            lx + tw + 4f,
+                            ly + 3.dp.toPx(),
+                            4f,
+                            4f,
+                            labelBgPaint
+                        )
+                        nc.drawText(tag, lx, ly, labelTextPaint)
                     }
                 }
             }
         } else {
-            // Clean fallback if photo snapshot was cleared
             drawRect(color = colors.ecgGridBg)
         }
     }

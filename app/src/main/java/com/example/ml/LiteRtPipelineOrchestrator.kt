@@ -109,6 +109,7 @@ class LiteRtPipelineOrchestrator(
             val resolvedLayout = PureKotlinSignalExtractor.detectPaperLayout(
                 requested = config.layout,
                 traceMask = maps.traceMask,
+                textMask = maps.textMask,
                 width = maps.width,
                 height = maps.height
             )
@@ -122,9 +123,12 @@ class LiteRtPipelineOrchestrator(
             )
             val extracted = PureKotlinSignalExtractor.extract12LeadSignal(
                 traceMask = maps.traceMask,
+                textMask = maps.textMask,
                 width = maps.width,
                 height = maps.height,
+                pixelsPerMmX = calibration.pixelsPerMmX,
                 pixelsPerMmY = calibration.pixelsPerMmY,
+                gridSpacingConfidence = calibration.gridSpacingConfidence,
                 config = config,
                 resolvedLayout = resolvedLayout
             )
@@ -243,7 +247,9 @@ class LiteRtPipelineOrchestrator(
                 activeAccelerator = dualPass.acceleratorUsed,
                 displayWaveformsMv = displayWaveforms,
                 displayObservedMask = displayMask,
-                overlayTraces = extracted.overlayTraces
+                overlayTraces = extracted.overlayTraces,
+                detectedBaselineYNorm = extracted.detectedBaselineYNorm,
+                unetMaskPreview = maps.maskPreview
             )
         } catch (e: Exception) {
             _progress.value = _progress.value.copy(

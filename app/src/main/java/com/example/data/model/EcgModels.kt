@@ -55,10 +55,11 @@ enum class AnatomicalTerritory(val displayName: String, val leadsDescription: St
 }
 
 data class UnetChannelMapping(
-    val traceChannel: Int = 0,
-    val gridChannel: Int = 1,
-    val textChannel: Int = 2,
-    val backgroundChannel: Int = 3
+    val traceChannel: Int = 2,
+    val gridChannel: Int = 0,
+    val textChannel: Int = 1,
+    val backgroundChannel: Int = 3,
+    val autoDetect: Boolean = false
 )
 
 data class QualityAssessment(

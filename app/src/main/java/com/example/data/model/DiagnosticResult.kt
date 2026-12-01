@@ -70,6 +70,17 @@ data class LeadOverlayTrace(
     val yNorm: FloatArray
 )
 
+/**
+ * Compact downsampled raw U-Net probability maps (in-memory only, not persisted to history JSON)
+ * for visual verification in WaveformViewer's Photo Trace Overlay debug toggles.
+ */
+data class UnetMaskPreview(
+    val width: Int,
+    val height: Int,
+    val traceAlpha: ByteArray,
+    val gridAlpha: ByteArray
+)
+
 data class EcgDiagnosticReport(
     val id: String,
     val timestampMillis: Long,
@@ -91,7 +102,11 @@ data class EcgDiagnosticReport(
     // Corresponding observed mask (12 x 1000: true = real observed paper trace, false = imputed)
     val displayObservedMask: List<BooleanArray>,
     // Normalized overlay traces in photo coordinates for Photo Trace Overlay inspection
-    val overlayTraces: List<LeadOverlayTrace>
+    val overlayTraces: List<LeadOverlayTrace>,
+    // Detected horizontal baseline row centers (normalized 0..1 in photo height)
+    val detectedBaselineYNorm: FloatArray = FloatArray(0),
+    // In-memory compact preview of stitched U-Net trace & grid masks (after process_sparse_prob)
+    val unetMaskPreview: UnetMaskPreview? = null
 )
 
 data class ScanHistoryItem(

@@ -6,13 +6,16 @@ import com.example.data.model.PaperLayout
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Pure Kotlin Stage 2 Grid Calibration & 1 mV Square Pulse Cross-Check:
- * - Projects the stitched U-Net grid probability mask horizontally & vertically.
- * - Uses 1D normalized autocorrelation to locate the dominant 5 mm major grid box spacing.
- * - Scans the left calibration margin for the printed 1 mV square pulse (10 mm tall x 5 mm wide
- *   at 25 mm/s, 10 mm/mV) and flags a Calibration Warning if grid and pulse disagree by >10%.
+ * - Operates on the aspect-ratio-preserving stitched gridMask (`targetW x targetH`).
+ * - Measures BOTH 1 mm fine grid and 5 mm major grid autocorrelation periods on horizontal and
+ *   vertical projections, verifying harmonic consistency (`5 * lag1mm ≈ lag5mm`) so calibration
+ *   stays locked even on faint pink or grey grids.
+ * - Scans the FULL height of the left 15% strip across overlapping horizontal bands to locate
+ *   the printed 1 mV square calibration pulse regardless of which row it sits on.
  */
 object CalibrationVerifier {
 
@@ -41,30 +44,19 @@ object CalibrationVerifier {
             projX[x] /= height.coerceAtLeast(1)
         }
 
-        // Standard 12-lead ECG paper is ~265 mm wide (10s @ 25 mm/s + margins) x ~190 mm tall
+        // Standard 12-lead ECG paper is ~265 mm wide x ~190 mm tall (approximate priors)
         val fallbackPxPerMmX = (width / 265f).coerceIn(2.0f, 30f)
         val fallbackPxPerMmY = (height / 190f).coerceIn(2.0f, 30f)
 
-        val (lagX, confX) = findMajorGridPeriodAutocorrelation(
-            signal = projX,
-            minLag = max(10, (fallbackPxPerMmX * 2.5f).toInt()),
-            maxLag = min(width / 4, (fallbackPxPerMmX * 10f).toInt())
-        )
-        val (lagY, confY) = findMajorGridPeriodAutocorrelation(
-            signal = projY,
-            minLag = max(10, (fallbackPxPerMmY * 2.5f).toInt()),
-            maxLag = min(height / 4, (fallbackPxPerMmY * 10f).toInt())
-        )
-
-        val pxPerMmX = if (confX >= 0.14f && lagX > 0) lagX / 5f else fallbackPxPerMmX
-        val pxPerMmY = if (confY >= 0.14f && lagY > 0) lagY / 5f else fallbackPxPerMmY
+        val (pxPerMmX, confX) = estimateAxisPxPerMm(projX, fallbackPxPerMmX, width)
+        val (pxPerMmY, confY) = estimateAxisPxPerMm(projY, fallbackPxPerMmY, height)
         val gridConf = ((confX + confY) * 0.5f).coerceIn(0f, 1f)
 
-        // 2. Scan left margin (0..12% width) of trace mask for the 1 mV square calibration pulse
+        // 2. Scan FULL height of left 15% strip of traceMask for the 1 mV square calibration pulse
         val expectedHeightMm = config.gain.mmPerMv // 10 mm @ 10 mm/mV, 5 mm @ 5 mm/mV
         val expectedWidthMm = config.speed.mmPerSec * 0.2f // 5 mm @ 25 mm/s, 10 mm @ 50 mm/s
 
-        val pulseCheck = detectCalibrationPulse(
+        val pulseCheck = detectCalibrationPulseFullHeight(
             traceMask = traceMask,
             width = width,
             height = height,
@@ -103,7 +95,46 @@ object CalibrationVerifier {
         )
     }
 
-    private fun findMajorGridPeriodAutocorrelation(
+    /**
+     * Checks BOTH 1 mm fine grid lag and 5 mm major grid lag via normalized 1D autocorrelation.
+     * Boosts confidence when the 5 mm major peak aligns with 5x the 1 mm fine peak.
+     */
+    private fun estimateAxisPxPerMm(
+        projection: FloatArray,
+        fallbackPxPerMm: Float,
+        axisLength: Int
+    ): Pair<Float, Float> {
+        val minLag1mm = max(2, (fallbackPxPerMm * 0.45f).roundToInt())
+        val maxLag1mm = min(axisLength / 15, (fallbackPxPerMm * 2.2f).roundToInt()).coerceAtLeast(minLag1mm + 1)
+
+        val minLag5mm = max(10, (fallbackPxPerMm * 2.5f).roundToInt())
+        val maxLag5mm = min(axisLength / 4, (fallbackPxPerMm * 9.5f).roundToInt()).coerceAtLeast(minLag5mm + 1)
+
+        val (lag1, conf1) = findAutocorrelationPeak(projection, minLag1mm, maxLag1mm)
+        val (lag5, conf5) = findAutocorrelationPeak(projection, minLag5mm, maxLag5mm)
+
+        // Check harmonic consistency: 5 * lag1 ≈ lag5 (within 12%)
+        val harmonicMatch = lag1 > 0 && lag5 > 0 &&
+            abs(lag5 - 5f * lag1) / max(lag5.toFloat(), 1f) <= 0.12f
+
+        return when {
+            harmonicMatch && max(conf1, conf5) >= 0.12f -> {
+                val refinedPxPerMm = (lag5 / 5f) * 0.7f + lag1.toFloat() * 0.3f
+                refinedPxPerMm to min(1f, max(conf5, conf1) * 1.2f)
+            }
+            conf5 >= 0.14f && lag5 > 0 -> {
+                (lag5 / 5f) to conf5
+            }
+            conf1 >= 0.16f && lag1 > 0 -> {
+                lag1.toFloat() to (conf1 * 0.9f)
+            }
+            else -> {
+                fallbackPxPerMm to max(conf5, conf1)
+            }
+        }
+    }
+
+    private fun findAutocorrelationPeak(
         signal: FloatArray,
         minLag: Int,
         maxLag: Int
@@ -120,31 +151,49 @@ object CalibrationVerifier {
         for (v in centered) zeroLagEnergy += v * v
         if (zeroLagEnergy < 1e-8) return 0 to 0f
 
-        var bestLag = 0
-        var bestScore = -1.0
         val upper = min(maxLag, n / 2)
+        val scores = FloatArray(upper + 1) { Float.NEGATIVE_INFINITY }
         for (lag in minLag..upper) {
             var corr = 0.0
             val count = n - lag
             for (i in 0 until count) {
                 corr += centered[i] * centered[i + lag]
             }
-            val norm = corr / (zeroLagEnergy * (count.toDouble() / n.toDouble())).coerceAtLeast(1e-8)
-            if (norm > bestScore) {
-                bestScore = norm
+            scores[lag] = (corr / (zeroLagEnergy * (count.toDouble() / n.toDouble())).coerceAtLeast(1e-8)).toFloat()
+        }
+
+        // Prefer true local maxima over monotonic boundary slopes
+        var bestLag = 0
+        var bestScore = -1f
+        for (lag in (minLag + 1) until upper) {
+            if (scores[lag] >= scores[lag - 1] && scores[lag] >= scores[lag + 1] && scores[lag] > bestScore) {
+                bestScore = scores[lag]
                 bestLag = lag
             }
         }
-        return bestLag to bestScore.toFloat().coerceIn(0f, 1f)
+        if (bestLag == 0) {
+            for (lag in minLag..upper) {
+                if (scores[lag] > bestScore) {
+                    bestScore = scores[lag]
+                    bestLag = lag
+                }
+            }
+        }
+        return bestLag to bestScore.coerceIn(0f, 1f)
     }
 
     private data class PulseDetection(
         val detected: Boolean,
         val heightMm: Float,
-        val widthMm: Float
+        val widthMm: Float,
+        val errorRatio: Float
     )
 
-    private fun detectCalibrationPulse(
+    /**
+     * Scans across the FULL height of the left 15% strip in overlapping horizontal bands
+     * so the 1 mV square calibration pulse is found regardless of which row it is printed on.
+     */
+    private fun detectCalibrationPulseFullHeight(
         traceMask: FloatArray,
         width: Int,
         height: Int,
@@ -153,43 +202,77 @@ object CalibrationVerifier {
         expectedHeightMm: Float,
         expectedWidthMm: Float
     ): PulseDetection {
-        val marginWidth = (width * 0.12f).toInt().coerceIn(16, width)
-        // Inspect the upper-middle lead band region for a rectangular pulse step
-        val bandTop = (height * 0.08f).toInt()
-        val bandBottom = (height * 0.35f).toInt().coerceAtLeast(bandTop + 16)
+        val marginWidth = (width * 0.15f).toInt().coerceIn(16, width)
+        val bandH = (height * 0.22f).toInt().coerceIn(28, height)
+        val stepY = (bandH * 0.5f).toInt().coerceAtLeast(12)
 
-        val colCentroid = FloatArray(marginWidth) { Float.NaN }
+        var bestMatch: PulseDetection? = null
+        var bandTop = 0
+        while (bandTop < height - 16) {
+            val bandBottom = min(height, bandTop + bandH)
+            val candidate = checkBandForSquarePulse(
+                traceMask = traceMask,
+                width = width,
+                marginWidth = marginWidth,
+                bandTop = bandTop,
+                bandBottom = bandBottom,
+                pxPerMmX = pxPerMmX,
+                pxPerMmY = pxPerMmY,
+                expectedHeightMm = expectedHeightMm,
+                expectedWidthMm = expectedWidthMm
+            )
+            if (candidate != null && (bestMatch == null || candidate.errorRatio < bestMatch.errorRatio)) {
+                bestMatch = candidate
+            }
+            if (bandBottom >= height) break
+            bandTop += stepY
+        }
+
+        return bestMatch ?: PulseDetection(
+            detected = false,
+            heightMm = expectedHeightMm,
+            widthMm = expectedWidthMm,
+            errorRatio = 1f
+        )
+    }
+
+    private fun checkBandForSquarePulse(
+        traceMask: FloatArray,
+        width: Int,
+        marginWidth: Int,
+        bandTop: Int,
+        bandBottom: Int,
+        pxPerMmX: Float,
+        pxPerMmY: Float,
+        expectedHeightMm: Float,
+        expectedWidthMm: Float
+    ): PulseDetection? {
+        val colTopY = FloatArray(marginWidth) { Float.NaN }
         for (x in 0 until marginWidth) {
-            var wSum = 0f
-            var ySum = 0f
+            var bestY = -1
+            var bestP = 0f
             for (y in bandTop until bandBottom) {
                 val p = traceMask[y * width + x]
-                if (p >= 0.30f) {
-                    wSum += p
-                    ySum += y * p
+                if (p >= 0.24f && p > bestP) {
+                    bestP = p
+                    bestY = y
                 }
             }
-            if (wSum > 0.4f) {
-                colCentroid[x] = ySum / wSum
-            }
+            if (bestY >= 0) colTopY[x] = bestY.toFloat()
         }
 
-        val validYs = colCentroid.filter { !it.isNaN() }.sorted()
-        if (validYs.size < 8) {
-            return PulseDetection(false, expectedHeightMm, expectedWidthMm)
-        }
+        val validYs = colTopY.filter { !it.isNaN() }.sorted()
+        if (validYs.size < 8) return null
 
-        // Baseline is near the 75th percentile Y (lower on screen), pulse plateau near 15th percentile Y (higher)
         val baselineY = validYs[(validYs.size * 0.78f).toInt().coerceIn(0, validYs.lastIndex)]
         val topY = validYs[(validYs.size * 0.15f).toInt().coerceIn(0, validYs.lastIndex)]
         val stepPx = (baselineY - topY).coerceAtLeast(0f)
         val heightMm = stepPx / pxPerMmY.coerceAtLeast(1f)
 
-        // Count contiguous columns near the pulse plateau
         val plateauThresholdY = baselineY - stepPx * 0.65f
         var plateauCols = 0
         var maxRun = 0
-        for (y in colCentroid) {
+        for (y in colTopY) {
             if (!y.isNaN() && y <= plateauThresholdY) {
                 plateauCols++
                 if (plateauCols > maxRun) maxRun = plateauCols
@@ -201,11 +284,15 @@ object CalibrationVerifier {
 
         val plausible = heightMm in (expectedHeightMm * 0.55f)..(expectedHeightMm * 1.45f) &&
             widthMm in (expectedWidthMm * 0.45f)..(expectedWidthMm * 1.75f)
+        if (!plausible) return null
 
-        return if (plausible) {
-            PulseDetection(true, heightMm, widthMm)
-        } else {
-            PulseDetection(false, expectedHeightMm, expectedWidthMm)
-        }
+        val hErr = abs(heightMm - expectedHeightMm) / expectedHeightMm.coerceAtLeast(1f)
+        val wErr = abs(widthMm - expectedWidthMm) / expectedWidthMm.coerceAtLeast(1f)
+        return PulseDetection(
+            detected = true,
+            heightMm = heightMm,
+            widthMm = widthMm,
+            errorRatio = hErr * 0.7f + wErr * 0.3f
+        )
     }
 }

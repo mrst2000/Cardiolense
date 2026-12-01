@@ -32,6 +32,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ImagePrepScreen
 import com.example.ui.screens.ModelInspectorSheet
 import com.example.ui.screens.ProcessingScreen
 import com.example.ui.screens.ReportScreen
@@ -44,6 +45,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.launch
 
 const val ROUTE_HOME = "home"
+const val ROUTE_IMAGE_REVIEW = "image_review"
 const val ROUTE_PROCESSING = "processing"
 const val ROUTE_REPORT = "report"
 
@@ -78,6 +80,7 @@ fun CardioLensApp(
     val scanHistory by viewModel.scanHistory.collectAsStateWithLifecycle()
     val pipelineProgress by viewModel.pipelineProgress.collectAsStateWithLifecycle()
     val activeReport by viewModel.activeReport.collectAsStateWithLifecycle()
+    val pendingReviewBitmap by viewModel.pendingReviewBitmap.collectAsStateWithLifecycle()
     val showModelSheet by viewModel.showModelSheet.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
@@ -87,25 +90,13 @@ fun CardioLensApp(
         viewModel.clearSnackbar()
     }
 
-    // Helper to trigger 5-stage analysis and manage navigation cleanly
-    val launchImageAnalysis: (android.net.Uri) -> Unit = { uri ->
-        viewModel.analyzeImageUri(
-            uri = uri,
-            onNavigateToProcessing = {
-                navController.navigate(ROUTE_PROCESSING) {
-                    launchSingleTop = true
-                }
-            },
-            onNavigateToReport = {
-                navController.navigate(ROUTE_REPORT) {
-                    popUpTo(ROUTE_HOME) { inclusive = false }
-                    launchSingleTop = true
-                }
-            },
-            onFailureBack = {
-                navController.popBackStack(ROUTE_HOME, inclusive = false)
+    // Route camera scan or gallery pick to Pre-Analysis Rotate & Crop Review Screen first
+    val openImageForReview: (android.net.Uri) -> Unit = { uri ->
+        viewModel.prepareImageForReview(uri) {
+            navController.navigate(ROUTE_IMAGE_REVIEW) {
+                launchSingleTop = true
             }
-        )
+        }
     }
 
     // 1. ML Kit Document Scanner: SCANNER_MODE_BASE + RESULT_FORMAT_JPEG + pageLimit(1) + galleryImportAllowed(true)
@@ -126,7 +117,7 @@ fun CardioLensApp(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            launchImageAnalysis(uri)
+            openImageForReview(uri)
         }
     }
 
@@ -137,7 +128,7 @@ fun CardioLensApp(
             val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
             val pageUri = scanResult?.pages?.firstOrNull()?.imageUri
             if (pageUri != null) {
-                launchImageAnalysis(pageUri)
+                openImageForReview(pageUri)
             } else {
                 viewModel.showMessage("No scanned ECG page returned. Please try again.")
             }
@@ -240,6 +231,46 @@ fun CardioLensApp(
                             },
                             onDeleteHistoryScan = { id -> viewModel.deleteSavedScan(id) }
                         )
+                    }
+
+                    composable(ROUTE_IMAGE_REVIEW) {
+                        val reviewBmp = pendingReviewBitmap
+                        if (reviewBmp != null) {
+                            ImagePrepScreen(
+                                bitmap = reviewBmp,
+                                scanConfig = scanConfig,
+                                onRotate = { deg -> viewModel.rotatePendingReview(deg) },
+                                onLayoutChange = { viewModel.updatePaperLayout(it) },
+                                onBack = {
+                                    viewModel.clearPendingReview()
+                                    navController.popBackStack(ROUTE_HOME, inclusive = false)
+                                },
+                                onConfirmAnalyze = { l, t, r, b ->
+                                    viewModel.analyzeReviewedBitmap(
+                                        cropLeft = l,
+                                        cropTop = t,
+                                        cropRight = r,
+                                        cropBottom = b,
+                                        onNavigateToProcessing = {
+                                            navController.navigate(ROUTE_PROCESSING) { launchSingleTop = true }
+                                        },
+                                        onNavigateToReport = {
+                                            navController.navigate(ROUTE_REPORT) {
+                                                popUpTo(ROUTE_HOME) { inclusive = false }
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onFailureBack = {
+                                            navController.popBackStack(ROUTE_HOME, inclusive = false)
+                                        }
+                                    )
+                                }
+                            )
+                        } else {
+                            LaunchedEffect(Unit) {
+                                navController.popBackStack(ROUTE_HOME, inclusive = false)
+                            }
+                        }
                     }
 
                     composable(ROUTE_PROCESSING) {
